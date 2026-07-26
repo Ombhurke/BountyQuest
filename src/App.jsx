@@ -208,8 +208,8 @@ export default function App() {
       await refreshBalance(publicKey)
     } catch (err) {
       const message =
-        err?.response?.data?.extras?.result_codes?.operations?.join(', ') ||
         err.message ||
+        err?.response?.data?.extras?.result_codes?.operations?.join(', ') ||
         'Unknown error while sending reward.'
       setTxResult({ status: 'error', message })
     } finally {

@@ -110,6 +110,16 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
   const amountNum = parseFloat(amount)
   if (!amount || amountNum <= 0) throw new Error('Amount must be greater than 0.')
 
+  // Check active account in Freighter extension popup matches senderPublicKey
+  const activeFreighter = await getAddress()
+  if (!activeFreighter.error && activeFreighter.address && activeFreighter.address !== senderPublicKey) {
+    const shortPoster = `${senderPublicKey.slice(0, 6)}…${senderPublicKey.slice(-6)}`
+    const shortActive = `${activeFreighter.address.slice(0, 6)}…${activeFreighter.address.slice(-6)}`
+    throw new Error(
+      `Freighter Wallet Account Mismatch!\nCurrently active in Freighter: ${shortActive}\nBounty Poster Address: ${shortPoster}\n\nPlease open the Freighter extension popup and switch to ${shortPoster} to sign this reward payment.`
+    )
+  }
+
   // Load latest source account state (sequence number) from Horizon
   const sourceAccount = await server.loadAccount(senderPublicKey)
 
@@ -150,10 +160,18 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
 
   const xdr = transaction.toXDR()
 
-  const signResult = await signTransaction(xdr, {
-    networkPassphrase: Networks.TESTNET,
-  })
-  if (signResult.error) throw new Error(signResult.error)
+  let signResult
+  try {
+    signResult = await signTransaction(xdr, {
+      networkPassphrase: Networks.TESTNET,
+    })
+  } catch (signErr) {
+    throw new Error(`Freighter Signing Error: ${signErr.message || 'Signature request was rejected in wallet.'}`)
+  }
+
+  if (!signResult || signResult.error || !signResult.signedTxXdr) {
+    throw new Error(signResult?.error || 'Transaction signing was cancelled or rejected in Freighter.')
+  }
 
   const signedTx = TransactionBuilder.fromXDR(
     signResult.signedTxXdr,
@@ -170,8 +188,11 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     const opCodes = resultCodes.operations || []
     const txCode = resultCodes.transaction
 
+    if (txCode === 'tx_bad_auth') {
+      throw new Error('Transaction Authorization Failed (tx_bad_auth): Your Freighter active wallet signature did not match the bounty poster address.')
+    }
     if (txCode === 'tx_bad_seq') {
-      throw new Error('Transaction sequence out of sync. Please click Send Reward again to retry with fresh sequence.')
+      throw new Error('Transaction sequence out of sync. Please click Send Reward again to retry.')
     }
     if (opCodes.includes('op_no_destination')) {
       throw new Error('Recipient account is not activated on Stellar testnet. Fund recipient with Friendbot first or send at least 1 XLM.')
