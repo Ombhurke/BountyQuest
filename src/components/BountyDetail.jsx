@@ -1,6 +1,6 @@
 // src/components/BountyDetail.jsx
 import { useState } from 'react'
-import { getCategoryConfig } from '../lib/bountyStore'
+import { getCategoryConfig } from '../lib/bountyDb'
 import TxResult from './TxResult'
 
 function truncateAddr(addr) {
@@ -31,6 +31,7 @@ export default function BountyDetail({
   onDelete,
   txResult,
   sending,
+  selfTestMode,
 }) {
   const [proofText, setProofText] = useState('')
   const [proofError, setProofError] = useState('')
@@ -50,6 +51,8 @@ export default function BountyDetail({
     setProofError('')
     onSubmitProof(bounty.id, proofText)
   }
+
+  const canClaim = publicKey && (selfTestMode || !isPoster)
 
   return (
     <div
@@ -143,11 +146,11 @@ export default function BountyDetail({
           )}
         </div>
 
-        {/* Submission display (for poster reviewing or after completion) */}
+        {/* Submission display */}
         {bounty.submission && (
           <div className="mt-4 rounded-xl border border-purple-500/30 bg-purple-500/10 px-4 py-3">
             <p className="font-mono text-[10px] uppercase tracking-wider text-purple-400/70">
-              Submission
+              Submission / Proof
             </p>
             <p className="mt-1 whitespace-pre-wrap text-sm text-white">
               {bounty.submission}
@@ -164,13 +167,13 @@ export default function BountyDetail({
 
         {/* Action area */}
         <div className="mt-5 space-y-3">
-          {/* Open bounty — anyone can claim (except poster) */}
-          {bounty.status === 'open' && publicKey && !isPoster && (
+          {/* Open bounty — claim button */}
+          {bounty.status === 'open' && canClaim && (
             <button
               onClick={() => onClaim(bounty.id)}
               className="w-full rounded-lg bg-gradient-to-r from-neon-500 to-cyber-500 py-2.5 text-sm font-bold text-white shadow-neon-glow transition-all hover:from-neon-400 hover:to-cyber-400"
             >
-              🎯 Claim This Bounty
+              🎯 Claim This Bounty {selfTestMode && isPoster ? '(Self-Test Mode)' : ''}
             </button>
           )}
 
@@ -185,7 +188,7 @@ export default function BountyDetail({
           )}
 
           {/* Claimed — claimer can submit proof */}
-          {bounty.status === 'claimed' && isClaimer && (
+          {bounty.status === 'claimed' && (isClaimer || (selfTestMode && isPoster)) && (
             <div className="space-y-2">
               <label
                 htmlFor="proof-input"
@@ -245,27 +248,6 @@ export default function BountyDetail({
           {!publicKey && bounty.status === 'open' && (
             <p className="text-center font-mono text-xs text-slate-500">
               Connect your wallet to claim this bounty
-            </p>
-          )}
-
-          {/* Poster's own open bounty — info */}
-          {bounty.status === 'open' && isPoster && (
-            <p className="text-center font-mono text-xs text-slate-500">
-              Waiting for someone to claim your bounty…
-            </p>
-          )}
-
-          {/* Claimed — poster waiting */}
-          {bounty.status === 'claimed' && isPoster && (
-            <p className="text-center font-mono text-xs text-slate-500">
-              Waiting for the claimer to submit their proof…
-            </p>
-          )}
-
-          {/* Claimed — other user */}
-          {bounty.status === 'claimed' && !isPoster && !isClaimer && publicKey && (
-            <p className="text-center font-mono text-xs text-slate-500">
-              This bounty has been claimed by someone else.
             </p>
           )}
         </div>

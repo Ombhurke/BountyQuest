@@ -1,5 +1,5 @@
 // src/components/BountyCard.jsx
-import { getCategoryConfig } from '../lib/bountyStore'
+import { getCategoryConfig } from '../lib/bountyDb'
 
 function timeAgo(timestamp) {
   const seconds = Math.floor((Date.now() - timestamp) / 1000)

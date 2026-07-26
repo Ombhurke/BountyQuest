@@ -1,5 +1,5 @@
 // src/components/CategoryFilter.jsx
-import { CATEGORIES } from '../lib/bountyStore'
+import { CATEGORIES } from '../lib/bountyDb'
 
 export default function CategoryFilter({ activeCategory, onChange }) {
   const allOption = { id: 'all', label: '🌐 All' }

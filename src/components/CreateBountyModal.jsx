@@ -1,6 +1,6 @@
 // src/components/CreateBountyModal.jsx
 import { useState } from 'react'
-import { CATEGORIES } from '../lib/bountyStore'
+import { CATEGORIES } from '../lib/bountyDb'
 
 export default function CreateBountyModal({ balance, onSubmit, onClose }) {
   const [title, setTitle] = useState('')
@@ -16,11 +16,11 @@ export default function CreateBountyModal({ balance, onSubmit, onClose }) {
   const canSubmit =
     title.trim().length > 0 && rewardNum > 0 && !exceedsBalance
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
     try {
-      onSubmit({ title, description, category, reward: String(rewardNum) })
+      await onSubmit({ title, description, category, reward: String(rewardNum) })
     } catch (err) {
       setError(err.message)
     }

@@ -26,7 +26,7 @@ import {
   getMyBounties,
   getMyClaims,
   getStats,
-} from './lib/bountyStore'
+} from './lib/bountyDb'
 
 const TABS = [
   { id: 'board', label: '🌐 Bounty Board' },
@@ -48,8 +48,9 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState('all')
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [selectedBounty, setSelectedBounty] = useState(null)
+  const [selfTestMode, setSelfTestMode] = useState(true) // Enabled by default for easy single-wallet testing
 
-  // Bounty data (refreshed from localStorage)
+  // Bounty data (refreshed from IndexedDB)
   const [bounties, setBounties] = useState([])
   const [stats, setStats] = useState({
     totalPosted: 0,
@@ -62,11 +63,13 @@ export default function App() {
   const [sending, setSending] = useState(false)
   const [txResult, setTxResult] = useState(null)
 
-  /** Refresh bounties and stats from localStorage */
-  const refreshData = useCallback(() => {
-    setBounties(getAllBounties())
+  /** Refresh bounties and stats from IndexedDB */
+  const refreshData = useCallback(async () => {
+    const list = await getAllBounties()
+    setBounties(list)
     if (publicKey) {
-      setStats(getStats(publicKey))
+      const userStats = await getStats(publicKey)
+      setStats(userStats)
     }
   }, [publicKey])
 
@@ -132,41 +135,40 @@ export default function App() {
 
   // --- Bounty handlers ---
 
-  const handleCreateBounty = ({ title, description, category, reward }) => {
+  const handleCreateBounty = async ({ title, description, category, reward }) => {
     try {
-      createBounty({ title, description, category, reward, posterAddress: publicKey })
+      await createBounty({ title, description, category, reward, posterAddress: publicKey })
       setShowCreateModal(false)
-      refreshData()
+      await refreshData()
     } catch (err) {
-      throw err // Let modal handle error display
+      throw err
     }
   }
 
-  const handleClaim = (bountyId) => {
+  const handleClaim = async (bountyId) => {
     try {
-      claimBounty(bountyId, publicKey)
-      // Refresh selected bounty view
-      const updated = getBounty(bountyId)
+      await claimBounty(bountyId, publicKey, selfTestMode)
+      const updated = await getBounty(bountyId)
       setSelectedBounty(updated)
-      refreshData()
+      await refreshData()
     } catch (err) {
       alert(err.message)
     }
   }
 
-  const handleSubmitProof = (bountyId, proofText) => {
+  const handleSubmitProof = async (bountyId, proofText) => {
     try {
-      submitProof(bountyId, proofText)
-      const updated = getBounty(bountyId)
+      await submitProof(bountyId, proofText)
+      const updated = await getBounty(bountyId)
       setSelectedBounty(updated)
-      refreshData()
+      await refreshData()
     } catch (err) {
       alert(err.message)
     }
   }
 
   const handleApprove = async (bountyId) => {
-    const bounty = getBounty(bountyId)
+    const bounty = await getBounty(bountyId)
     if (!bounty || !bounty.claimerAddress) return
 
     setTxResult({ status: 'pending' })
@@ -177,11 +179,11 @@ export default function App() {
         bounty.claimerAddress,
         bounty.reward
       )
-      markPaid(bountyId, hash)
+      await markPaid(bountyId, hash)
       setTxResult({ status: 'success', hash })
-      const updated = getBounty(bountyId)
+      const updated = await getBounty(bountyId)
       setSelectedBounty(updated)
-      refreshData()
+      await refreshData()
       await refreshBalance(publicKey)
     } catch (err) {
       const message =
@@ -194,22 +196,22 @@ export default function App() {
     }
   }
 
-  const handleReject = (bountyId) => {
+  const handleReject = async (bountyId) => {
     try {
-      rejectClaim(bountyId)
-      const updated = getBounty(bountyId)
+      await rejectClaim(bountyId)
+      const updated = await getBounty(bountyId)
       setSelectedBounty(updated)
-      refreshData()
+      await refreshData()
     } catch (err) {
       alert(err.message)
     }
   }
 
-  const handleDelete = (bountyId) => {
+  const handleDelete = async (bountyId) => {
     try {
-      deleteBounty(bountyId, publicKey)
+      await deleteBounty(bountyId, publicKey)
       setSelectedBounty(null)
-      refreshData()
+      await refreshData()
     } catch (err) {
       alert(err.message)
     }
@@ -223,16 +225,11 @@ export default function App() {
   // --- Filtered bounties ---
 
   const getDisplayBounties = () => {
-    let list
-    switch (activeTab) {
-      case 'my-bounties':
-        list = publicKey ? getMyBounties(publicKey) : []
-        break
-      case 'my-claims':
-        list = publicKey ? getMyClaims(publicKey) : []
-        break
-      default:
-        list = bounties
+    let list = bounties
+    if (activeTab === 'my-bounties' && publicKey) {
+      list = bounties.filter((b) => b.posterAddress === publicKey)
+    } else if (activeTab === 'my-claims' && publicKey) {
+      list = bounties.filter((b) => b.claimerAddress === publicKey)
     }
 
     if (activeCategory !== 'all') {
@@ -267,16 +264,36 @@ export default function App() {
 
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
         {/* Hero section */}
-        <section className="mb-8">
-          <h2 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-            <span className="bg-gradient-to-r from-cyber-400 to-neon-400 bg-clip-text text-transparent">
-              Micro-Task Bounties
-            </span>
-          </h2>
-          <p className="mt-2 max-w-lg text-sm text-slate-400">
-            Post a task, set an XLM reward, and pay the person who completes it —
-            all on-chain in a single Stellar testnet transaction.
-          </p>
+        <section className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+              <span className="bg-gradient-to-r from-cyber-400 to-neon-400 bg-clip-text text-transparent">
+                Micro-Task Bounties
+              </span>
+            </h2>
+            <p className="mt-2 max-w-lg text-sm text-slate-400">
+              Post a task, set an XLM reward, and pay the person who completes it —
+              stored in an offline IndexedDB database.
+            </p>
+          </div>
+
+          {/* Self-Test Toggle */}
+          <div className="flex items-center gap-2 rounded-xl border border-cyber-500/30 bg-cyber-500/10 px-3 py-2 text-xs">
+            <span className="text-cyber-300 font-semibold">🧪 Self-Test Mode</span>
+            <button
+              onClick={() => setSelfTestMode(!selfTestMode)}
+              className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                selfTestMode ? 'bg-cyber-500' : 'bg-void-600'
+              }`}
+              title="Allows claiming and testing with 1 wallet account"
+            >
+              <span
+                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                  selfTestMode ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
         </section>
 
         {/* Stats bar (only when connected) */}
@@ -346,7 +363,7 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-void-600/30 py-6 text-center">
         <p className="font-mono text-xs text-slate-500">
-          Built on Stellar Testnet · Requires the{' '}
+          Built on Stellar Testnet · IndexedDB Offline Database · Requires{' '}
           <a
             href="https://www.freighter.app/"
             target="_blank"
@@ -354,8 +371,7 @@ export default function App() {
             className="text-neon-400 hover:text-neon-300"
           >
             Freighter
-          </a>{' '}
-          wallet extension
+          </a>
         </p>
       </footer>
 
@@ -384,6 +400,7 @@ export default function App() {
           onDelete={handleDelete}
           txResult={txResult}
           sending={sending}
+          selfTestMode={selfTestMode}
         />
       )}
     </div>
