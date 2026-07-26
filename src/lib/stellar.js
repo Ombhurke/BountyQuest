@@ -103,14 +103,25 @@ export async function fundWithFriendbot(publicKey) {
  * @param {string} senderPublicKey - The bounty poster's public key
  * @param {string} recipientAddress - The bounty claimer's public key
  * @param {string} amount - XLM amount as a string (e.g. "10")
+ * @param {boolean} isRetry - Whether this is an automatic sequence retry
  * @returns {Promise<{hash: string, ledger: number}>}
  */
-export async function sendRewardPayment(senderPublicKey, recipientAddress, amount) {
+export async function sendRewardPayment(senderPublicKey, recipientAddress, amount, isRetry = false) {
   if (!recipientAddress) throw new Error('Recipient address is required.')
   const amountNum = parseFloat(amount)
   if (!amount || amountNum <= 0) throw new Error('Amount must be greater than 0.')
 
-  // Load latest source account state (sequence number) from Horizon
+  // Check active account in Freighter extension popup matches senderPublicKey
+  const activeFreighter = await getAddress()
+  if (!activeFreighter.error && activeFreighter.address && activeFreighter.address !== senderPublicKey) {
+    const shortPoster = `${senderPublicKey.slice(0, 6)}…${senderPublicKey.slice(-6)}`
+    const shortActive = `${activeFreighter.address.slice(0, 6)}…${activeFreighter.address.slice(-6)}`
+    throw new Error(
+      `Freighter Wallet Account Mismatch!\nCurrently active in Freighter: ${shortActive}\nBounty Poster Address: ${shortPoster}\n\nPlease open your Freighter extension popup and switch to ${shortPoster} to sign this reward payment.`
+    )
+  }
+
+  // Load fresh source account state (sequence number) from Horizon
   const sourceAccount = await server.loadAccount(senderPublicKey)
 
   // Check if destination account exists on ledger
@@ -131,14 +142,14 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
   // Choose payment vs createAccount operation
   const paymentOp = recipientExists
     ? Operation.payment({
-      destination: recipientAddress,
-      asset: Asset.native(),
-      amount: String(amountNum),
-    })
+        destination: recipientAddress,
+        asset: Asset.native(),
+        amount: String(amountNum),
+      })
     : Operation.createAccount({
-      destination: recipientAddress,
-      startingBalance: String(amountNum),
-    })
+        destination: recipientAddress,
+        startingBalance: String(amountNum),
+      })
 
   const transaction = new TransactionBuilder(sourceAccount, {
     fee: String(BASE_FEE),
@@ -150,10 +161,18 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
 
   const xdr = transaction.toXDR()
 
-  const signResult = await signTransaction(xdr, {
-    networkPassphrase: Networks.TESTNET,
-  })
-  if (signResult.error) throw new Error(signResult.error)
+  let signResult
+  try {
+    signResult = await signTransaction(xdr, {
+      networkPassphrase: Networks.TESTNET,
+    })
+  } catch (signErr) {
+    throw new Error(`Freighter Signing Error: ${signErr.message || 'Signature request was rejected in wallet.'}`)
+  }
+
+  if (!signResult || signResult.error || !signResult.signedTxXdr) {
+    throw new Error(signResult?.error || 'Transaction signing was cancelled or rejected in Freighter.')
+  }
 
   const signedTx = TransactionBuilder.fromXDR(
     signResult.signedTxXdr,
@@ -170,24 +189,29 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     const opCodes = resultCodes.operations || []
     const txCode = resultCodes.transaction
 
-    if (txCode === 'tx_bad_seq') {
-      throw new Error('Transaction sequence out of sync. Please click Send Reward again to retry with fresh sequence.')
-    }
-    if (opCodes.includes('op_no_destination')) {
-      throw new Error('Recipient account is not activated on Stellar testnet. Fund recipient with Friendbot first or send at least 1 XLM.')
-    }
-    if (opCodes.includes('op_underfunded') || txCode === 'tx_insufficient_balance') {
-      throw new Error('Insufficient XLM balance. Remember Stellar requires keeping a 1-2 XLM minimum reserve in your wallet.')
-    }
-    if (opCodes.includes('op_low_reserve')) {
-      throw new Error('Sending this amount would drop your balance below Stellar minimum account reserve.')
-    }
-    if (opCodes.includes('op_already_exists')) {
-      throw new Error('Recipient account already exists on testnet.')
+    const rawOpsStr = opCodes.length ? `[${opCodes.join(', ')}]` : ''
+    const rawTxStr = txCode ? `[${txCode}]` : ''
+
+    // Automatic retry for sequence mismatches
+    if (txCode === 'tx_bad_seq' && !isRetry) {
+      console.warn('tx_bad_seq detected. Retrying transaction with fresh sequence number...')
+      return await sendRewardPayment(senderPublicKey, recipientAddress, amount, true)
     }
 
-    const detailStr = opCodes.length ? opCodes.join(', ') : (txCode || err.message || 'Unknown transaction error.')
-    throw new Error(`Stellar Transaction Failed: ${detailStr}`)
+    if (txCode === 'tx_bad_auth') {
+      throw new Error('Wallet Signature Mismatch (tx_bad_auth): Your Freighter active wallet signature did not match the bounty poster address.')
+    }
+    if (opCodes.includes('op_underfunded') || txCode === 'tx_insufficient_balance') {
+      throw new Error(`Insufficient XLM Balance ${rawOpsStr}: Sender wallet does not have enough XLM to cover ${amountNum} XLM + Stellar minimum account reserve (1.5 XLM). Please fund your wallet via Friendbot.`)
+    }
+    if (opCodes.includes('op_low_reserve')) {
+      throw new Error(`Low Wallet Reserve ${rawOpsStr}: Sending ${amountNum} XLM would drop your wallet balance below Stellar's required 1.5 XLM base reserve.`)
+    }
+    if (opCodes.includes('op_no_destination')) {
+      throw new Error(`Unfunded Destination Account ${rawOpsStr}: Recipient account does not exist on testnet yet. Fund recipient via Friendbot or send at least 1.0 XLM.`)
+    }
+
+    throw new Error(`Stellar Horizon Error ${rawTxStr} ${rawOpsStr}: ${err?.response?.data?.detail || err.message || 'Transaction submission failed.'}`)
   }
 }
 
