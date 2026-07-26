@@ -13,6 +13,7 @@ import {
   fetchXlmBalance,
   fundWithFriendbot,
   sendRewardPayment,
+  checkFreighterInstalled,
 } from './lib/stellar'
 import {
   getAllBounties,
@@ -26,6 +27,8 @@ import {
   getStats,
   subscribeBounties,
 } from './lib/bountyDb'
+
+const CONNECTED_WALLET_KEY = 'bountyquest_connected_key'
 
 const TABS = [
   { id: 'board', label: '🌐 Bounty Board' },
@@ -70,7 +73,13 @@ export default function App() {
       const userStats = await getStats(publicKey)
       setStats(userStats)
     }
-  }, [publicKey])
+
+    // Keep selected bounty object updated if open in modal
+    if (selectedBounty) {
+      const fresh = list.find((b) => b.id === selectedBounty.id)
+      if (fresh) setSelectedBounty(fresh)
+    }
+  }, [publicKey, selectedBounty?.id])
 
   /** Refresh XLM balance */
   const refreshBalance = useCallback(async (key) => {
@@ -85,6 +94,21 @@ export default function App() {
       setBalanceLoading(false)
     }
   }, [])
+
+  // Auto-reconnect wallet on page refresh if previously connected
+  useEffect(() => {
+    const savedKey = localStorage.getItem(CONNECTED_WALLET_KEY)
+    if (savedKey) {
+      checkFreighterInstalled().then((installed) => {
+        if (installed) {
+          setPublicKey(savedKey)
+          refreshBalance(savedKey)
+        } else {
+          localStorage.removeItem(CONNECTED_WALLET_KEY)
+        }
+      })
+    }
+  }, [refreshBalance])
 
   // Initial data load + Subscribe to Real-Time Cross-Browser Sync
   useEffect(() => {
@@ -108,6 +132,7 @@ export default function App() {
     try {
       const address = await connectWallet()
       setPublicKey(address)
+      localStorage.setItem(CONNECTED_WALLET_KEY, address)
     } catch (err) {
       setConnectError(err.message || 'Failed to connect wallet.')
     } finally {
@@ -117,6 +142,7 @@ export default function App() {
 
   const handleDisconnect = () => {
     disconnectWallet()
+    localStorage.removeItem(CONNECTED_WALLET_KEY)
     setPublicKey(null)
     setBalance('0')
     setTxResult(null)
@@ -173,6 +199,10 @@ export default function App() {
   const handleApprove = async (bountyId) => {
     const bounty = await getBounty(bountyId)
     if (!bounty || !bounty.claimerAddress) return
+    if (bounty.status === 'paid') {
+      alert('This bounty has already been paid!')
+      return
+    }
 
     setTxResult({ status: 'pending' })
     setSending(true)
@@ -182,10 +212,9 @@ export default function App() {
         bounty.claimerAddress,
         bounty.reward
       )
-      await markPaid(bountyId, hash)
+      const paidBounty = await markPaid(bountyId, hash)
       setTxResult({ status: 'success', hash })
-      const updated = await getBounty(bountyId)
-      setSelectedBounty(updated)
+      setSelectedBounty(paidBounty)
       await refreshData()
       await refreshBalance(publicKey)
     } catch (err) {
@@ -276,7 +305,7 @@ export default function App() {
             </h2>
             <p className="mt-2 max-w-lg text-sm text-slate-400">
               Post a task, set an XLM reward, and pay the person who completes it —
-              synced live in real time across browsers via P2P Gun.js.
+              synced live in real time across browsers.
             </p>
           </div>
 
@@ -373,7 +402,7 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-void-600/30 py-6 text-center">
         <p className="font-mono text-xs text-slate-500">
-          Built on Stellar Testnet · Real-time P2P Database Sync · Requires{' '}
+          Built on Stellar Testnet · Real-time Server Sync · Requires{' '}
           <a
             href="https://www.freighter.app/"
             target="_blank"

@@ -42,6 +42,7 @@ export default function BountyDetail({
   const status = statusConfig[bounty.status] || statusConfig.open
   const isPoster = publicKey && bounty.posterAddress === publicKey
   const isClaimer = publicKey && bounty.claimerAddress === publicKey
+  const isPaid = bounty.status === 'paid'
 
   const handleSubmitProof = () => {
     if (!proofText.trim()) {
@@ -158,7 +159,7 @@ export default function BountyDetail({
           </div>
         )}
 
-        {/* Transaction result */}
+        {/* Transaction result feedback */}
         {txResult && (
           <div className="mt-4">
             <TxResult result={txResult} />
@@ -167,8 +168,27 @@ export default function BountyDetail({
 
         {/* Action area */}
         <div className="mt-5 space-y-3">
-          {/* Open bounty — claim button */}
-          {bounty.status === 'open' && canClaim && (
+          {/* PAID STATE: Show clear settlement banner and link */}
+          {isPaid && (
+            <div className="rounded-xl border border-neon-500/40 bg-neon-500/10 p-4 text-center">
+              <p className="text-sm font-bold text-neon-400">
+                🎉 Bounty Settled & Reward Paid On-Chain!
+              </p>
+              {bounty.txHash && (
+                <a
+                  href={`https://stellar.expert/explorer/testnet/tx/${bounty.txHash}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-block text-xs font-semibold text-neon-300 hover:underline"
+                >
+                  View Transaction on Stellar Expert Explorer →
+                </a>
+              )}
+            </div>
+          )}
+
+          {/* OPEN bounty — claim button */}
+          {bounty.status === 'open' && canClaim && !isPaid && (
             <button
               onClick={() => onClaim(bounty.id)}
               className="w-full rounded-lg bg-gradient-to-r from-neon-500 to-cyber-500 py-2.5 text-sm font-bold text-white shadow-neon-glow transition-all hover:from-neon-400 hover:to-cyber-400"
@@ -177,8 +197,8 @@ export default function BountyDetail({
             </button>
           )}
 
-          {/* Open bounty — poster can delete */}
-          {bounty.status === 'open' && isPoster && (
+          {/* OPEN bounty — poster can delete */}
+          {bounty.status === 'open' && isPoster && !isPaid && (
             <button
               onClick={() => onDelete(bounty.id)}
               className="w-full rounded-lg border border-red-500/40 py-2 text-sm font-semibold text-red-400 transition hover:bg-red-500/10"
@@ -187,8 +207,8 @@ export default function BountyDetail({
             </button>
           )}
 
-          {/* Claimed — claimer can submit proof */}
-          {bounty.status === 'claimed' && (isClaimer || (selfTestMode && isPoster)) && (
+          {/* CLAIMED — claimer can submit proof */}
+          {bounty.status === 'claimed' && (isClaimer || (selfTestMode && isPoster)) && !isPaid && (
             <div className="space-y-2">
               <label
                 htmlFor="proof-input"
@@ -217,8 +237,8 @@ export default function BountyDetail({
             </div>
           )}
 
-          {/* Completed — poster can approve or reject */}
-          {bounty.status === 'completed' && isPoster && (
+          {/* COMPLETED — poster can approve or reject (ONLY when status is NOT paid) */}
+          {bounty.status === 'completed' && isPoster && !isPaid && (
             <div className="flex gap-3">
               <button
                 onClick={() => onReject(bounty.id)}
@@ -245,7 +265,7 @@ export default function BountyDetail({
           )}
 
           {/* Not connected */}
-          {!publicKey && bounty.status === 'open' && (
+          {!publicKey && bounty.status === 'open' && !isPaid && (
             <p className="text-center font-mono text-xs text-slate-500">
               Connect your wallet to claim this bounty
             </p>
