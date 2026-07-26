@@ -27,19 +27,19 @@ Users can post micro-tasks ("Bounties") with XLM rewards — such as *"Find me a
 
 
 ### 1. Wallet Connected State
-`screenshots/wallet-connected.png`
+`screenshots/wallet_connected.png`
 
 
 ### 2. Balance & Bounty Board Displayed
-`screenshots/balance-displayed.png`
+`screenshots/balance_displayed.png`
 
 
 ### 3. Successful Testnet Transaction
-`screenshots/transaction-success.png`
+`screenshots/transaction_success.png`
 
 
 ### 4. Transaction Result & Settled Bounty
-`screenshots/transaction-result.png`
+`screenshots/transaction_result.png`
 
 
 ---
