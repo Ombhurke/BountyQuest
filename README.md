@@ -23,6 +23,28 @@ Users can post micro-tasks ("Bounties") with XLM rewards — such as *"Find me a
 
 ---
 
+## 🖼️ Screenshots
+
+> **Note**: Save your screenshot images inside the `screenshots/` directory before submitting.
+
+### 1. Wallet Connected State
+`screenshots/wallet-connected.png`
+*(Screenshot showing your Freighter wallet connected in the top navigation bar with address badge and disconnect button)*
+
+### 2. Balance & Bounty Board Displayed
+`screenshots/balance-displayed.png`
+*(Screenshot showing your XLM balance, user stats summary, category filter pills, and active bounties on the board)*
+
+### 3. Successful Testnet Transaction
+`screenshots/transaction-success.png`
+*(Screenshot showing the green "Reward sent successfully!" confirmation state, transaction hash, and link to Stellar Expert)*
+
+### 4. Transaction Result & Settled Bounty
+`screenshots/transaction-result.png`
+*(Screenshot showing the bounty card updated to "Paid ✅" state with transaction confirmation details)*
+
+---
+
 ## 🛠️ Tech Stack & Architecture
 
 ### 🧰 Technology Breakdown
@@ -35,7 +57,7 @@ Users can post micro-tasks ("Bounties") with XLM rewards — such as *"Find me a
 | **Wallet Connector** | `@stellar/freighter-api` (v5) | Non-custodial wallet authorization & transaction signing |
 | **Network Node** | Stellar Testnet Horizon (`https://horizon-testnet.stellar.org`) | Ledger queries and transaction submission |
 | **Account Faucet** | Stellar Friendbot API | One-click instant testnet XLM account funding |
-| **Data Storage** | Browser `localStorage` | Client-side persistent state for bounty management |
+| **Data Storage** | Dexie.js (IndexedDB) + Express Sync Server | Client-side transactional database with real-time cross-browser sync |
 
 ---
 
@@ -51,7 +73,7 @@ sequenceDiagram
     participant Network as 🪐 Stellar Testnet
 
     Poster->>App: 1. Post Bounty (Title, Description, Reward XLM)
-    App->>App: Save to Local Storage (Status: OPEN)
+    App->>App: Save to Database (Status: OPEN)
     Claimer->>App: 2. Claim Bounty
     App->>App: Update Status to CLAIMED
     Claimer->>App: 3. Submit Proof / Answer
@@ -82,7 +104,7 @@ sequenceDiagram
 
 ### 3. 💾 Data Storage Model
 > **Q: Is there a database backing this dApp?**
-- In this lightweight dApp architecture, bounty metadata is managed client-side via `localStorage` in [`bountyStore.js`](file:///c:/Users/ombhu/OneDrive/Desktop/Stellar/BountyQuest/src/lib/bountyStore.js).
+- Bounty metadata is stored in an offline **IndexedDB database** via [`bountyDb.js`](file:///c:/Users/ombhu/OneDrive/Desktop/Stellar/BountyQuest/src/lib/bountyDb.js) with a lightweight Express sync server [`server.js`](file:///c:/Users/ombhu/OneDrive/Desktop/Stellar/BountyQuest/server.js) for instant cross-browser updates.
 - Settlements, wallet balances, and reward transfers happen **100% on-chain on the Stellar ledger**.
 
 ---
@@ -94,13 +116,15 @@ BountyQuest/
 ├── index.html                   # HTML entry with custom fonts & metadata
 ├── vite.config.js               # Vite config with globalThis polyfill for Stellar SDK
 ├── tailwind.config.js           # Custom cyberpunk color palette & glow utilities
+├── server.js                    # Cross-browser real-time sync server (Port 3001)
+├── bounties.json                # Local JSON persistence store
 └── src/
     ├── main.jsx                 # React root entry
     ├── index.css                # Base CSS directives & custom scrollbars
     ├── App.jsx                  # Main application orchestrator & state manager
     ├── lib/
     │   ├── stellar.js           # Stellar SDK & Freighter API integration layer
-    │   └── bountyStore.js       # LocalStorage data access layer (CRUD)
+    │   └── bountyDb.js          # Dexie IndexedDB + Server sync storage layer
     └── components/
         ├── WalletBar.jsx        # Top navigation bar with wallet status & balance
         ├── BountyCard.jsx       # Card displaying bounty status, category & reward
@@ -138,7 +162,7 @@ BountyQuest/
    ```bash
    npm run dev
    ```
-   Navigate to `http://localhost:5173` (or the URL printed by Vite).
+   Navigate to `http://localhost:5174` (or the URL printed by Vite).
 
 4. **Fund Your Testnet Wallet**
    If your wallet balance reads `0 XLM`, click the **"Fund via Friendbot"** button directly in the navbar to receive free testnet XLM.
