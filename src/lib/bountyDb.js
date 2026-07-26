@@ -1,15 +1,70 @@
 // src/lib/bountyDb.js
 //
-// Offline IndexedDB Database using Dexie.js.
-// Stores all bounties persistently in the browser's IndexedDB database engine.
+// Real-time Cross-Browser Sync (Gun.js P2P) + Persistent Offline IndexedDB Storage (Dexie.js).
 
 import Dexie from 'dexie'
+import Gun from 'gun/gun'
 
+// 1. IndexedDB Setup
 export const db = new Dexie('BountyQuestDB')
-
-// Define IndexedDB tables and indexes
 db.version(1).stores({
   bounties: 'id, posterAddress, claimerAddress, category, status, createdAt',
+})
+
+// 2. Gun.js Real-Time Peer-to-Peer Relay Network (Cross-Browser Sync)
+const gun = Gun({
+  peers: [
+    'https://gun-manhattan.herokuapp.com/gun',
+    'https://gun-matrix.herokuapp.com/gun',
+  ],
+})
+
+const bountyNode = gun.get('bountyquest_global_bounties_v2')
+
+// Callback listeners for UI re-renders
+const listeners = new Set()
+
+export function subscribeBounties(callback) {
+  listeners.add(callback)
+  return () => listeners.delete(callback)
+}
+
+function notifyListeners() {
+  listeners.forEach((cb) => cb())
+}
+
+// 3. Listen for live updates from other browsers/tabs via Gun.js P2P
+bountyNode.map().on(async (data, key) => {
+  if (!data || !data.id || data.deleted) {
+    if (key) {
+      await db.bounties.delete(key).catch(() => {})
+      notifyListeners()
+    }
+    return
+  }
+
+  try {
+    const bountyObj = {
+      id: data.id,
+      title: data.title || '',
+      description: data.description || '',
+      category: data.category || 'creative',
+      reward: String(data.reward || '0'),
+      posterAddress: data.posterAddress || '',
+      status: data.status || 'open',
+      claimerAddress: data.claimerAddress || null,
+      submission: data.submission || null,
+      txHash: data.txHash || null,
+      createdAt: Number(data.createdAt) || Date.now(),
+      claimedAt: data.claimedAt ? Number(data.claimedAt) : null,
+      completedAt: data.completedAt ? Number(data.completedAt) : null,
+    }
+
+    await db.bounties.put(bountyObj)
+    notifyListeners()
+  } catch (err) {
+    console.error('Error syncing bounty from P2P network:', err)
+  }
 })
 
 /** Generate unique ID */
@@ -17,7 +72,7 @@ function generateId() {
   return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9)
 }
 
-/** Get all bounties from IndexedDB, sorted newest first */
+/** Get all bounties sorted newest first */
 export async function getAllBounties() {
   const all = await db.bounties.toArray()
   return all.sort((a, b) => b.createdAt - a.createdAt)
@@ -29,7 +84,7 @@ export async function getBounty(id) {
 }
 
 /**
- * Create a new bounty in IndexedDB.
+ * Create a new bounty — saves to local IndexedDB and broadcasts to Gun P2P network.
  */
 export async function createBounty({ title, description, category, reward, posterAddress }) {
   if (!title.trim()) throw new Error('Title is required.')
@@ -52,31 +107,38 @@ export async function createBounty({ title, description, category, reward, poste
     completedAt: null,
   }
 
+  // Save to local IndexedDB
   await db.bounties.put(bounty)
+
+  // Broadcast to P2P network for cross-browser sync
+  bountyNode.get(bounty.id).put(bounty)
+
+  notifyListeners()
   return bounty
 }
 
 /**
  * Claim an open bounty.
- * @param {string} id - Bounty ID
- * @param {string} claimerAddress - Claimer's Stellar public key
- * @param {boolean} allowSelfClaim - Whether self-claiming for testing is allowed
  */
 export async function claimBounty(id, claimerAddress, allowSelfClaim = false) {
   const bounty = await db.bounties.get(id)
   if (!bounty) throw new Error('Bounty not found.')
   if (bounty.status !== 'open') throw new Error('Bounty is no longer available.')
-  
+
   if (bounty.posterAddress === claimerAddress && !allowSelfClaim) {
     throw new Error('Self-claiming is disabled. Turn on Self-Test Mode or use a 2nd wallet.')
   }
 
-  await db.bounties.update(id, {
+  const updates = {
     status: 'claimed',
     claimerAddress,
     claimedAt: Date.now(),
-  })
+  }
 
+  await db.bounties.update(id, updates)
+  bountyNode.get(id).put(updates)
+
+  notifyListeners()
   return await db.bounties.get(id)
 }
 
@@ -88,45 +150,57 @@ export async function submitProof(id, submissionText) {
   if (!bounty) throw new Error('Bounty not found.')
   if (bounty.status !== 'claimed') throw new Error('Bounty is not in claimed state.')
 
-  await db.bounties.update(id, {
+  const updates = {
     submission: submissionText.trim(),
     status: 'completed',
     completedAt: Date.now(),
-  })
+  }
 
+  await db.bounties.update(id, updates)
+  bountyNode.get(id).put(updates)
+
+  notifyListeners()
   return await db.bounties.get(id)
 }
 
 /**
- * Mark a bounty as paid after transaction confirmation.
+ * Mark a bounty as paid after on-chain transaction.
  */
 export async function markPaid(id, txHash) {
   const bounty = await db.bounties.get(id)
   if (!bounty) throw new Error('Bounty not found.')
 
-  await db.bounties.update(id, {
+  const updates = {
     status: 'paid',
     txHash,
-  })
+  }
 
+  await db.bounties.update(id, updates)
+  bountyNode.get(id).put(updates)
+
+  notifyListeners()
   return await db.bounties.get(id)
 }
 
 /**
- * Reject a claim — resets status back to open.
+ * Reject a claim — reset status back to open.
  */
 export async function rejectClaim(id) {
   const bounty = await db.bounties.get(id)
   if (!bounty) throw new Error('Bounty not found.')
 
-  await db.bounties.update(id, {
+  const updates = {
     status: 'open',
     claimerAddress: null,
     submission: null,
     claimedAt: null,
     completedAt: null,
-  })
+  }
 
+  await db.bounties.update(id, updates)
+  bountyNode.get(id).put(updates)
+
+  notifyListeners()
   return await db.bounties.get(id)
 }
 
@@ -140,6 +214,9 @@ export async function deleteBounty(id, address) {
   if (bounty.status !== 'open') throw new Error('Can only delete open bounties.')
 
   await db.bounties.delete(id)
+  bountyNode.get(id).put({ deleted: true })
+
+  notifyListeners()
 }
 
 /** Get bounties created by address */

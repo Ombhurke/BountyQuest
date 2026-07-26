@@ -23,9 +23,8 @@ import {
   markPaid,
   rejectClaim,
   deleteBounty,
-  getMyBounties,
-  getMyClaims,
   getStats,
+  subscribeBounties,
 } from './lib/bountyDb'
 
 const TABS = [
@@ -48,9 +47,9 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState('all')
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [selectedBounty, setSelectedBounty] = useState(null)
-  const [selfTestMode, setSelfTestMode] = useState(true) // Enabled by default for easy single-wallet testing
+  const [selfTestMode, setSelfTestMode] = useState(true)
 
-  // Bounty data (refreshed from IndexedDB)
+  // Bounty data (refreshed from IndexedDB + P2P Sync)
   const [bounties, setBounties] = useState([])
   const [stats, setStats] = useState({
     totalPosted: 0,
@@ -63,7 +62,7 @@ export default function App() {
   const [sending, setSending] = useState(false)
   const [txResult, setTxResult] = useState(null)
 
-  /** Refresh bounties and stats from IndexedDB */
+  /** Refresh bounties and stats */
   const refreshData = useCallback(async () => {
     const list = await getAllBounties()
     setBounties(list)
@@ -87,9 +86,13 @@ export default function App() {
     }
   }, [])
 
-  // Initial data load
+  // Initial data load + Subscribe to Real-Time Cross-Browser Sync
   useEffect(() => {
     refreshData()
+    const unsubscribe = subscribeBounties(() => {
+      refreshData()
+    })
+    return () => unsubscribe()
   }, [refreshData])
 
   // Refresh balance on connect
@@ -273,26 +276,33 @@ export default function App() {
             </h2>
             <p className="mt-2 max-w-lg text-sm text-slate-400">
               Post a task, set an XLM reward, and pay the person who completes it —
-              stored in an offline IndexedDB database.
+              synced live in real time across browsers via P2P Gun.js.
             </p>
           </div>
 
-          {/* Self-Test Toggle */}
-          <div className="flex items-center gap-2 rounded-xl border border-cyber-500/30 bg-cyber-500/10 px-3 py-2 text-xs">
-            <span className="text-cyber-300 font-semibold">🧪 Self-Test Mode</span>
-            <button
-              onClick={() => setSelfTestMode(!selfTestMode)}
-              className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                selfTestMode ? 'bg-cyber-500' : 'bg-void-600'
-              }`}
-              title="Allows claiming and testing with 1 wallet account"
-            >
-              <span
-                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                  selfTestMode ? 'translate-x-4' : 'translate-x-0'
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 rounded-full border border-green-500/30 bg-green-500/10 px-3 py-1 text-[10px] text-green-400 font-mono">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-400" />
+              Real-Time Cross-Browser Sync Active
+            </div>
+
+            {/* Self-Test Toggle */}
+            <div className="flex items-center gap-2 rounded-xl border border-cyber-500/30 bg-cyber-500/10 px-3 py-2 text-xs">
+              <span className="text-cyber-300 font-semibold">🧪 Self-Test</span>
+              <button
+                onClick={() => setSelfTestMode(!selfTestMode)}
+                className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  selfTestMode ? 'bg-cyber-500' : 'bg-void-600'
                 }`}
-              />
-            </button>
+                title="Allows claiming and testing with 1 wallet account"
+              >
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                    selfTestMode ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </section>
 
@@ -363,7 +373,7 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-void-600/30 py-6 text-center">
         <p className="font-mono text-xs text-slate-500">
-          Built on Stellar Testnet · IndexedDB Offline Database · Requires{' '}
+          Built on Stellar Testnet · Real-time P2P Database Sync · Requires{' '}
           <a
             href="https://www.freighter.app/"
             target="_blank"
