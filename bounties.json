@@ -6,13 +6,13 @@
     "category": "meme",
     "reward": "10",
     "posterAddress": "GC7B4JSUWBLARQA32EKQUEWZZBLOOLWGGYTZISRN5SKSNDWMTMAMSFCO",
-    "status": "open",
-    "claimerAddress": null,
-    "submission": null,
+    "status": "completed",
+    "claimerAddress": "GACR7DVDCQIH6PU6UKJYCUXREXO5P3IP23NG3DO72QEOFAIGDCRVTDIF",
+    "submission": "You are funny",
     "txHash": null,
     "createdAt": 1785066747951,
-    "claimedAt": null,
-    "completedAt": null
+    "claimedAt": 1785066916547,
+    "completedAt": 1785066922101
   },
   {
     "id": "ms1qctfr-b45jqy6",

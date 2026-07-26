@@ -60,8 +60,7 @@ export async function connectWallet() {
 }
 
 /**
- * "Disconnect" — Freighter has no app-side disconnect API, so we just
- * clear local app state. The user must revoke access from inside Freighter.
+ * "Disconnect" — Freighter app-side disconnect logic.
  */
 export function disconnectWallet() {
   return true
@@ -69,7 +68,6 @@ export function disconnectWallet() {
 
 /**
  * Fetches the XLM balance for a given public key on testnet.
- * Returns "0" for unfunded accounts so the UI can prompt Friendbot funding.
  */
 export async function fetchXlmBalance(publicKey) {
   try {
@@ -78,7 +76,6 @@ export async function fetchXlmBalance(publicKey) {
     return native ? native.balance : '0'
   } catch (err) {
     if (err?.response?.status === 404) {
-      // Account not yet funded on testnet
       return '0'
     }
     throw err
@@ -87,7 +84,6 @@ export async function fetchXlmBalance(publicKey) {
 
 /**
  * Funds a testnet account using Friendbot.
- * Only works on TESTNET for accounts that don't exist yet.
  */
 export async function fundWithFriendbot(publicKey) {
   const res = await fetch(
@@ -101,8 +97,8 @@ export async function fundWithFriendbot(publicKey) {
 }
 
 /**
- * Builds, signs (via Freighter), and submits a single XLM payment
- * from sender to recipient — used to pay out bounty rewards.
+ * Builds, signs (via Freighter), and submits an XLM payment from sender to recipient.
+ * Handles both existing accounts (via Operation.payment) and new unfunded testnet accounts (via Operation.createAccount).
  *
  * @param {string} senderPublicKey - The bounty poster's public key
  * @param {string} recipientAddress - The bounty claimer's public key
@@ -115,17 +111,33 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
 
   const sourceAccount = await server.loadAccount(senderPublicKey)
 
-  const transaction = new TransactionBuilder(sourceAccount, {
-    fee: String(BASE_FEE),
-    networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(
-      Operation.payment({
+  // Check if destination account exists on ledger
+  let recipientExists = true
+  try {
+    await server.loadAccount(recipientAddress)
+  } catch (err) {
+    if (err?.response?.status === 404) {
+      recipientExists = false
+    }
+  }
+
+  // If destination account does not exist on-chain, create and fund it
+  const paymentOp = recipientExists
+    ? Operation.payment({
         destination: recipientAddress,
         asset: Asset.native(),
         amount: String(amount),
       })
-    )
+    : Operation.createAccount({
+        destination: recipientAddress,
+        startingBalance: String(amount),
+      })
+
+  const transaction = new TransactionBuilder(sourceAccount, {
+    fee: String(BASE_FEE),
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(paymentOp)
     .setTimeout(60)
     .build()
 
@@ -140,9 +152,31 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     signResult.signedTxXdr,
     Networks.TESTNET
   )
-  const submitResult = await server.submitTransaction(signedTx)
 
-  return { hash: submitResult.hash, ledger: submitResult.ledger }
+  try {
+    const submitResult = await server.submitTransaction(signedTx)
+    return { hash: submitResult.hash, ledger: submitResult.ledger }
+  } catch (err) {
+    // Human-readable Stellar Horizon error parsing
+    const opCodes = err?.response?.data?.extras?.result_codes?.operations || []
+    const txCode = err?.response?.data?.extras?.result_codes?.transaction
+
+    if (opCodes.includes('op_no_destination')) {
+      throw new Error('Recipient account is not activated on Stellar testnet. Try funding the recipient account first via Friendbot.')
+    }
+    if (opCodes.includes('op_underfunded') || txCode === 'tx_insufficient_balance') {
+      throw new Error('Insufficient XLM balance. Remember Stellar requires keeping a minimum reserve balance (1-2 XLM).')
+    }
+    if (opCodes.includes('op_low_reserve')) {
+      throw new Error('Sending this amount would drop your wallet balance below the required Stellar minimum reserve.')
+    }
+    if (opCodes.includes('op_already_exists')) {
+      throw new Error('Recipient account already exists.')
+    }
+
+    const detailMsg = opCodes.length ? opCodes.join(', ') : (txCode || err.message || 'Transaction failed (400).')
+    throw new Error(`Stellar Transaction Failed: ${detailMsg}`)
+  }
 }
 
 /**
