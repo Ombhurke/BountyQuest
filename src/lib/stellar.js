@@ -107,8 +107,10 @@ export async function fundWithFriendbot(publicKey) {
  */
 export async function sendRewardPayment(senderPublicKey, recipientAddress, amount) {
   if (!recipientAddress) throw new Error('Recipient address is required.')
-  if (!amount || parseFloat(amount) <= 0) throw new Error('Amount must be greater than 0.')
+  const amountNum = parseFloat(amount)
+  if (!amount || amountNum <= 0) throw new Error('Amount must be greater than 0.')
 
+  // Load latest source account state (sequence number) from Horizon
   const sourceAccount = await server.loadAccount(senderPublicKey)
 
   // Check if destination account exists on ledger
@@ -121,16 +123,21 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     }
   }
 
-  // If destination account does not exist on-chain, create and fund it
+  // Stellar ledger requirement: creating a new account requires at least 1 XLM base reserve
+  if (!recipientExists && amountNum < 1) {
+    throw new Error('Sending to an unfunded testnet account requires a minimum reward of at least 1 XLM to fund the account on Stellar.')
+  }
+
+  // Choose payment vs createAccount operation
   const paymentOp = recipientExists
     ? Operation.payment({
         destination: recipientAddress,
         asset: Asset.native(),
-        amount: String(amount),
+        amount: String(amountNum),
       })
     : Operation.createAccount({
         destination: recipientAddress,
-        startingBalance: String(amount),
+        startingBalance: String(amountNum),
       })
 
   const transaction = new TransactionBuilder(sourceAccount, {
@@ -138,7 +145,7 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     networkPassphrase: Networks.TESTNET,
   })
     .addOperation(paymentOp)
-    .setTimeout(60)
+    .setTimeout(180)
     .build()
 
   const xdr = transaction.toXDR()
@@ -157,25 +164,30 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     const submitResult = await server.submitTransaction(signedTx)
     return { hash: submitResult.hash, ledger: submitResult.ledger }
   } catch (err) {
-    // Human-readable Stellar Horizon error parsing
-    const opCodes = err?.response?.data?.extras?.result_codes?.operations || []
-    const txCode = err?.response?.data?.extras?.result_codes?.transaction
+    console.error('Stellar Horizon Submission Error:', err?.response?.data || err)
 
+    const resultCodes = err?.response?.data?.extras?.result_codes || {}
+    const opCodes = resultCodes.operations || []
+    const txCode = resultCodes.transaction
+
+    if (txCode === 'tx_bad_seq') {
+      throw new Error('Transaction sequence out of sync. Please click Send Reward again to retry with fresh sequence.')
+    }
     if (opCodes.includes('op_no_destination')) {
-      throw new Error('Recipient account is not activated on Stellar testnet. Try funding the recipient account first via Friendbot.')
+      throw new Error('Recipient account is not activated on Stellar testnet. Fund recipient with Friendbot first or send at least 1 XLM.')
     }
     if (opCodes.includes('op_underfunded') || txCode === 'tx_insufficient_balance') {
-      throw new Error('Insufficient XLM balance. Remember Stellar requires keeping a minimum reserve balance (1-2 XLM).')
+      throw new Error('Insufficient XLM balance. Remember Stellar requires keeping a 1-2 XLM minimum reserve in your wallet.')
     }
     if (opCodes.includes('op_low_reserve')) {
-      throw new Error('Sending this amount would drop your wallet balance below the required Stellar minimum reserve.')
+      throw new Error('Sending this amount would drop your balance below Stellar minimum account reserve.')
     }
     if (opCodes.includes('op_already_exists')) {
-      throw new Error('Recipient account already exists.')
+      throw new Error('Recipient account already exists on testnet.')
     }
 
-    const detailMsg = opCodes.length ? opCodes.join(', ') : (txCode || err.message || 'Transaction failed (400).')
-    throw new Error(`Stellar Transaction Failed: ${detailMsg}`)
+    const detailStr = opCodes.length ? opCodes.join(', ') : (txCode || err.message || 'Unknown transaction error.')
+    throw new Error(`Stellar Transaction Failed: ${detailStr}`)
   }
 }
 
