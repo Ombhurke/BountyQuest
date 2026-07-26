@@ -49,10 +49,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('board')
   const [activeCategory, setActiveCategory] = useState('all')
   const [showCreateModal, setShowCreateModal] = useState(false)
-  const [selectedBounty, setSelectedBounty] = useState(null)
+  const [selectedBountyId, setSelectedBountyId] = useState(null)
   const [selfTestMode, setSelfTestMode] = useState(true)
 
-  // Bounty data (refreshed from IndexedDB + P2P Sync)
+  // Bounty data (refreshed from IndexedDB + Server Sync)
   const [bounties, setBounties] = useState([])
   const [stats, setStats] = useState({
     totalPosted: 0,
@@ -65,7 +65,7 @@ export default function App() {
   const [sending, setSending] = useState(false)
   const [txResult, setTxResult] = useState(null)
 
-  /** Refresh bounties and stats */
+  /** Refresh bounties and stats without mutating modal state */
   const refreshData = useCallback(async () => {
     const list = await getAllBounties()
     setBounties(list)
@@ -73,13 +73,7 @@ export default function App() {
       const userStats = await getStats(publicKey)
       setStats(userStats)
     }
-
-    // Keep selected bounty object updated if open in modal
-    if (selectedBounty) {
-      const fresh = list.find((b) => b.id === selectedBounty.id)
-      if (fresh) setSelectedBounty(fresh)
-    }
-  }, [publicKey, selectedBounty?.id])
+  }, [publicKey])
 
   /** Refresh XLM balance */
   const refreshBalance = useCallback(async (key) => {
@@ -110,7 +104,7 @@ export default function App() {
     }
   }, [refreshBalance])
 
-  // Initial data load + Subscribe to Real-Time Cross-Browser Sync
+  // Initial data load + Subscribe to Sync
   useEffect(() => {
     refreshData()
     const unsubscribe = subscribeBounties(() => {
@@ -146,7 +140,7 @@ export default function App() {
     setPublicKey(null)
     setBalance('0')
     setTxResult(null)
-    setSelectedBounty(null)
+    setSelectedBountyId(null)
     setStats({ totalPosted: 0, totalRewarded: 0, activeClaims: 0, totalEarned: 0 })
   }
 
@@ -177,8 +171,6 @@ export default function App() {
   const handleClaim = async (bountyId) => {
     try {
       await claimBounty(bountyId, publicKey, selfTestMode)
-      const updated = await getBounty(bountyId)
-      setSelectedBounty(updated)
       await refreshData()
     } catch (err) {
       alert(err.message)
@@ -188,8 +180,6 @@ export default function App() {
   const handleSubmitProof = async (bountyId, proofText) => {
     try {
       await submitProof(bountyId, proofText)
-      const updated = await getBounty(bountyId)
-      setSelectedBounty(updated)
       await refreshData()
     } catch (err) {
       alert(err.message)
@@ -212,9 +202,8 @@ export default function App() {
         bounty.claimerAddress,
         bounty.reward
       )
-      const paidBounty = await markPaid(bountyId, hash)
+      await markPaid(bountyId, hash)
       setTxResult({ status: 'success', hash })
-      setSelectedBounty(paidBounty)
       await refreshData()
       await refreshBalance(publicKey)
     } catch (err) {
@@ -231,8 +220,6 @@ export default function App() {
   const handleReject = async (bountyId) => {
     try {
       await rejectClaim(bountyId)
-      const updated = await getBounty(bountyId)
-      setSelectedBounty(updated)
       await refreshData()
     } catch (err) {
       alert(err.message)
@@ -242,7 +229,7 @@ export default function App() {
   const handleDelete = async (bountyId) => {
     try {
       await deleteBounty(bountyId, publicKey)
-      setSelectedBounty(null)
+      setSelectedBountyId(null)
       await refreshData()
     } catch (err) {
       alert(err.message)
@@ -251,8 +238,13 @@ export default function App() {
 
   const handleOpenBounty = (bounty) => {
     setTxResult(null)
-    setSelectedBounty(bounty)
+    setSelectedBountyId(bounty.id)
   }
+
+  // Derived selected bounty (reactively updates without state flicker)
+  const selectedBounty = selectedBountyId
+    ? bounties.find((b) => b.id === selectedBountyId) || null
+    : null
 
   // --- Filtered bounties ---
 
@@ -424,12 +416,12 @@ export default function App() {
       )}
 
       {/* Bounty detail modal */}
-      {selectedBounty && (
+      {selectedBountyId && selectedBounty && (
         <BountyDetail
           bounty={selectedBounty}
           publicKey={publicKey}
           onClose={() => {
-            setSelectedBounty(null)
+            setSelectedBountyId(null)
             setTxResult(null)
           }}
           onClaim={handleClaim}

@@ -13,8 +13,9 @@ db.version(1).stores({
   bounties: 'id, posterAddress, claimerAddress, category, status, createdAt',
 })
 
-// Subscriptions to trigger UI re-renders
+// Subscriptions for UI listeners
 const listeners = new Set()
+let lastDataHash = ''
 
 export function subscribeBounties(callback) {
   listeners.add(callback)
@@ -33,18 +34,22 @@ export async function syncFromServer() {
     const remoteBounties = await res.json()
 
     if (Array.isArray(remoteBounties)) {
-      // Update IndexedDB with remote data
-      for (const bounty of remoteBounties) {
-        await db.bounties.put(bounty)
+      const currentHash = JSON.stringify(remoteBounties)
+      if (currentHash !== lastDataHash) {
+        lastDataHash = currentHash
+        // Update IndexedDB with remote data
+        for (const bounty of remoteBounties) {
+          await db.bounties.put(bounty)
+        }
+        notifyListeners()
       }
-      notifyListeners()
     }
   } catch {
     // If server is unreachable, fallback silently to IndexedDB
   }
 }
 
-// Poll server every 2 seconds for guaranteed instant cross-browser updates
+// Poll server every 2 seconds for cross-browser sync, only notifying when data changes
 if (typeof window !== 'undefined') {
   syncFromServer()
   setInterval(syncFromServer, 2000)
@@ -84,6 +89,8 @@ async function saveAndBroadcast(bounty) {
     console.warn('Server sync post failed:', err)
   }
 
+  // Refresh hash and notify
+  await syncFromServer().catch(() => {})
   notifyListeners()
 }
 
@@ -206,6 +213,7 @@ export async function deleteBounty(id, address) {
     await fetch(`${API_BASE}/${id}`, { method: 'DELETE' })
   } catch {}
 
+  await syncFromServer().catch(() => {})
   notifyListeners()
 }
 
