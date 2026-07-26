@@ -25,23 +25,22 @@ Users can post micro-tasks ("Bounties") with XLM rewards — such as *"Find me a
 
 ## 🖼️ Screenshots
 
-> **Note**: Save your screenshot images inside the `screenshots/` directory before submitting.
 
 ### 1. Wallet Connected State
 `screenshots/wallet-connected.png`
-*(Screenshot showing your Freighter wallet connected in the top navigation bar with address badge and disconnect button)*
+
 
 ### 2. Balance & Bounty Board Displayed
 `screenshots/balance-displayed.png`
-*(Screenshot showing your XLM balance, user stats summary, category filter pills, and active bounties on the board)*
+
 
 ### 3. Successful Testnet Transaction
 `screenshots/transaction-success.png`
-*(Screenshot showing the green "Reward sent successfully!" confirmation state, transaction hash, and link to Stellar Expert)*
+
 
 ### 4. Transaction Result & Settled Bounty
 `screenshots/transaction-result.png`
-*(Screenshot showing the bounty card updated to "Paid ✅" state with transaction confirmation details)*
+
 
 ---
 
