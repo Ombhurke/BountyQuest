@@ -16,6 +16,7 @@ import {
   Operation,
   Asset,
   BASE_FEE,
+  Account,
 } from '@stellar/stellar-sdk'
 
 export const HORIZON_TESTNET_URL = 'https://horizon-testnet.stellar.org'
@@ -71,13 +72,16 @@ export function disconnectWallet() {
  */
 export async function fetchXlmBalance(publicKey) {
   try {
-    const account = await server.loadAccount(publicKey)
+    const res = await fetch(`${HORIZON_TESTNET_URL}/accounts/${publicKey}?_t=${Date.now()}`)
+    if (!res.ok) {
+      if (res.status === 404) return '0'
+      throw new Error(`Failed to load account: ${res.statusText}`)
+    }
+    const account = await res.json()
     const native = account.balances.find((b) => b.asset_type === 'native')
     return native ? native.balance : '0'
   } catch (err) {
-    if (err?.response?.status === 404) {
-      return '0'
-    }
+    if (err?.message?.includes('404')) return '0'
     throw err
   }
 }
@@ -98,7 +102,7 @@ export async function fundWithFriendbot(publicKey) {
 
 /**
  * Builds, signs (via Freighter), and submits an XLM payment from sender to recipient.
- * Handles both existing accounts (via Operation.payment) and new unfunded testnet accounts (via Operation.createAccount).
+ * Uses cache-busting Horizon sequence fetch to guarantee sequence synchronization.
  *
  * @param {string} senderPublicKey - The bounty poster's public key
  * @param {string} recipientAddress - The bounty claimer's public key
@@ -111,7 +115,7 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
   const amountNum = parseFloat(amount)
   if (!amount || amountNum <= 0) throw new Error('Amount must be greater than 0.')
 
-  // Check active account in Freighter extension popup matches senderPublicKey
+  // Verify active account in Freighter extension popup matches senderPublicKey
   const activeFreighter = await getAddress()
   if (!activeFreighter.error && activeFreighter.address && activeFreighter.address !== senderPublicKey) {
     const shortPoster = `${senderPublicKey.slice(0, 6)}…${senderPublicKey.slice(-6)}`
@@ -121,17 +125,23 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     )
   }
 
-  // Load fresh source account state (sequence number) from Horizon
-  const sourceAccount = await server.loadAccount(senderPublicKey)
+  // Cache-busting fetch of latest source account sequence directly from Horizon
+  const accRes = await fetch(`${HORIZON_TESTNET_URL}/accounts/${senderPublicKey}?_t=${Date.now()}`)
+  if (!accRes.ok) {
+    throw new Error(`Failed to load sender account from Horizon (${accRes.status}). Check network connection.`)
+  }
+  const accData = await accRes.json()
+  const sourceAccount = new Account(senderPublicKey, accData.sequence)
 
   // Check if destination account exists on ledger
   let recipientExists = true
   try {
-    await server.loadAccount(recipientAddress)
-  } catch (err) {
-    if (err?.response?.status === 404) {
+    const recRes = await fetch(`${HORIZON_TESTNET_URL}/accounts/${recipientAddress}?_t=${Date.now()}`)
+    if (!recRes.ok && recRes.status === 404) {
       recipientExists = false
     }
+  } catch {
+    recipientExists = false
   }
 
   // Stellar ledger requirement: creating a new account requires at least 1 XLM base reserve
@@ -192,9 +202,9 @@ export async function sendRewardPayment(senderPublicKey, recipientAddress, amoun
     const rawOpsStr = opCodes.length ? `[${opCodes.join(', ')}]` : ''
     const rawTxStr = txCode ? `[${txCode}]` : ''
 
-    // Automatic retry for sequence mismatches
+    // Automatic sequence retry with cache-busting
     if (txCode === 'tx_bad_seq' && !isRetry) {
-      console.warn('tx_bad_seq detected. Retrying transaction with fresh sequence number...')
+      console.warn('tx_bad_seq detected. Retrying transaction with fresh cache-busted sequence number...')
       return await sendRewardPayment(senderPublicKey, recipientAddress, amount, true)
     }
 

@@ -6,10 +6,10 @@
     "category": "creative",
     "reward": "67",
     "posterAddress": "GC7B4JSUWBLARQA32EKQUEWZZBLOOLWGGYTZISRN5SKSNDWMTMAMSFCO",
-    "status": "completed",
+    "status": "paid",
     "claimerAddress": "GACR7DVDCQIH6PU6UKJYCUXREXO5P3IP23NG3DO72QEOFAIGDCRVTDIF",
     "submission": "done",
-    "txHash": null,
+    "txHash": "e5245e787de2d76f959ad93b86905f48063700dd65377e97fc8da50ad64c47b6",
     "createdAt": 1785069206082,
     "claimedAt": 1785069213453,
     "completedAt": 1785069219704
